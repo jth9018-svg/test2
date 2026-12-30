@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>" />
+    <title>주사위 돌리기</title>
+  </head>
+  <body>
+    <main>
+      <h1>주사위 돌리기</h1>
+      <div id="die" class="die" role="img" aria-label="아직 굴리지 않음"></div>
+      <div class="controls">
+        <button id="roll" type="button">한 번 굴리기</button>
+        <button id="repeat" type="button">반복 시작</button>
+      </div>
+      <p>굴린 횟수: <strong id="count">0</strong></p>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
