@@ -1,9 +1,4 @@
-export interface DieColors {
-  body: string;
-  pip: string;
-}
-
-type Rgb = [number, number, number];
+export type Rgb = [number, number, number];
 
 function hslToRgb(h: number, s: number, l: number): Rgb {
   const a = s * Math.min(l, 1 - l);
@@ -39,9 +34,4 @@ export function pickColors(random: () => number = Math.random): { body: Rgb; pip
   const pips = PIP_LIGHTNESS.map((lightness) => hslToRgb((hue + 180) % 360, 1, lightness));
   const pip = pips.find((color) => contrastRatio(body, color) >= MIN_CONTRAST)!;
   return { body, pip };
-}
-
-export function randomDieColors(): DieColors {
-  const { body, pip } = pickColors();
-  return { body: `rgb(${body.join(' ')})`, pip: `rgb(${pip.join(' ')})` };
 }
