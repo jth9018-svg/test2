@@ -35,3 +35,7 @@ npm run dev
 - `src/history.ts`: 기록 보관(최대 10개)과 합계·평균·곱 계산
 - `src/excel.ts`: 엑셀 파일 만들기
 - `src/style.css`: 스타일
+
+## 배포
+
+`main`에 머지되면 `.github/workflows/deploy.yml`이 테스트와 빌드를 거쳐 GitHub Pages에 배포합니다. 처음 한 번은 저장소 Settings → Pages에서 Source를 "GitHub Actions"로 바꿔야 합니다.
