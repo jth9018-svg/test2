@@ -1,43 +1,79 @@
 body {
   margin: 0;
-  min-height: 100vh;
-  display: grid;
-  place-items: center;
   font-family: system-ui, sans-serif;
   color: #1f2937;
   background: #eef2f7;
 }
 
-main {
-  display: grid;
-  justify-items: center;
-  gap: 24px;
-  padding: 24px;
+header,
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+header {
+  padding: 20px 24px;
 }
 
 h1,
-p {
+h2 {
   margin: 0;
+}
+
+h1 {
+  font-size: 1.5rem;
+}
+
+h2 {
+  font-size: 1.125rem;
+}
+
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 720px);
+  justify-content: center;
+  gap: 32px;
+  padding: 24px;
+}
+
+/* 좁은 화면에서 줄이 바뀌어도 오른쪽에 둔다 */
+header .controls,
+#export {
+  margin-left: auto;
+}
+
+main > .controls {
+  justify-content: center;
+}
+
+.dice {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 24px;
 }
 
 .die {
   box-sizing: border-box;
-  width: 160px;
-  height: 160px;
-  padding: 20px;
+  width: 140px;
+  height: 140px;
+  padding: 18px;
   display: grid;
   grid-template: repeat(3, 1fr) / repeat(3, 1fr);
   place-items: center;
   border-radius: 24px;
-  background: #fff;
-  box-shadow: 0 8px 24px rgb(31 41 55 / 15%);
+  background: var(--body);
+  box-shadow: 0 8px 24px rgb(31 41 55 / 20%);
 }
 
 .pip {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  background: #1f2937;
+  background: var(--pip);
 }
 
 .controls {
@@ -46,8 +82,8 @@ p {
 }
 
 button {
-  padding: 12px 20px;
-  border: 0;
+  padding: 10px 18px;
+  border: 1px solid #2563eb;
   border-radius: 10px;
   font: inherit;
   color: #fff;
@@ -55,7 +91,38 @@ button {
   cursor: pointer;
 }
 
+button.secondary {
+  color: #1d4ed8;
+  background: #fff;
+}
+
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
+}
+
+.table-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+  border-radius: 12px;
+  background: #fff;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  height: 1.25em;
+  padding: 10px 12px;
+  text-align: right;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+#export-error {
+  color: #b91c1c;
 }
