@@ -28,8 +28,10 @@ const MIN_CONTRAST = 4.5;
 const PIP_LIGHTNESS = [0.9, 0.1, 0.95, 0.05, 1, 0];
 
 /** 몸통은 임의의 색, 눈금은 명암비 기준을 넘는 보색 계열의 밝은 색 또는 어두운 색. */
-export function pickColors(random: () => number = Math.random): { body: Rgb; pip: Rgb } {
-  const hue = random() * 360;
+export function pickColors(
+  random: () => number = Math.random,
+  hue = random() * 360,
+): { body: Rgb; pip: Rgb } {
   const body = hslToRgb(hue, 0.7, 0.35 + random() * 0.35);
   const pips = PIP_LIGHTNESS.map((lightness) => hslToRgb((hue + 180) % 360, 1, lightness));
   const pip = pips.find((color) => contrastRatio(body, color) >= MIN_CONTRAST)!;

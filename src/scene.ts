@@ -1,7 +1,7 @@
-// 회색 판과 주사위를 비스듬히 내려다본 2.5D(평행 투영) 화면으로 그린다.
+// 회색 판과 둘레의 칸, 주사위, 말을 비스듬히 내려다본 2.5D(평행 투영) 화면으로 그린다.
+import { TILES, TRACK_SIZE, type Tile, type TileKind } from './board';
 import type { Rgb } from './color';
 import {
-  BOARD,
   CORE,
   EDGE_RADIUS,
   FACE_NORMALS,
@@ -10,6 +10,7 @@ import {
   type Quat,
   type Vec3,
 } from './motion';
+import { drawHead, type Animal } from './zodiac';
 
 export interface DieView {
   pose: Pose;
@@ -17,9 +18,19 @@ export interface DieView {
   pip: Rgb;
 }
 
+export interface PieceView {
+  /** 말이 디딘 자리. z는 칸 윗면에서 떠 있는 높이다. */
+  position: Vec3;
+  scale: number;
+  color: Rgb;
+  animal: Animal;
+  /** 이번에 움직일 차례인 말 위에 화살표를 띄운다. */
+  active: boolean;
+}
+
 type Point = [number, number];
 
-const AZIMUTH = (-60 * Math.PI) / 180;
+const AZIMUTH = (-70 * Math.PI) / 180;
 const ELEVATION = (50 * Math.PI) / 180;
 const [sinA, cosA] = [Math.sin(AZIMUTH), Math.cos(AZIMUTH)];
 const [sinE, cosE] = [Math.sin(ELEVATION), Math.cos(ELEVATION)];
@@ -28,14 +39,33 @@ const LIGHT = normalize([-0.3, -0.55, 1.15]);
 
 const BOARD_THICKNESS = 0.28;
 const BOARD_RADIUS = 0.35;
-// 튀어 오른 주사위와 판 그림자가 잘리지 않을 여백
-const HEADROOM = 0.95;
+const BOARD_SIZE = TRACK_SIZE + 0.24;
+// 뒤쪽 칸에서 뛰는 말과 판 그림자가 잘리지 않을 여백
+const HEADROOM = 1.4;
 const FOOTROOM = 0.45;
-const VIEW_WIDTH = BOARD.width * -sinA + BOARD.depth * cosA + 0.5;
-const BOARD_HEIGHT = (BOARD.width * cosA + BOARD.depth * -sinA) * sinE;
+const VIEW_WIDTH = BOARD_SIZE * (cosA - sinA) + 0.5;
+const BOARD_HEIGHT = BOARD_SIZE * (cosA - sinA) * sinE;
 const VIEW_HEIGHT = BOARD_HEIGHT + HEADROOM + FOOTROOM;
 /** 화면 가로 / 세로 비율 */
 export const ASPECT = VIEW_WIDTH / VIEW_HEIGHT;
+
+const TILE_HEIGHT = 0.1;
+const TILE_GAP = 0.055;
+const TILE_COLORS: Record<TileKind, Rgb> = {
+  corner: [255, 212, 38],
+  south: [240, 106, 106],
+  west: [74, 152, 232],
+  north: [74, 182, 112],
+  east: [164, 118, 222],
+};
+
+/** 체스 말 받침의 옆모습: [높이, 반지름] */
+const PIECE_PROFILE: Point[] = [
+  [0, 0.29], [0.09, 0.3], [0.13, 0.25], [0.18, 0.25], [0.25, 0.18], [0.45, 0.125],
+  [0.7, 0.11], [0.74, 0.21], [0.81, 0.21], [0.86, 0.13], [0.95, 0.15],
+];
+const PIECE_HEIGHT = PIECE_PROFILE[PIECE_PROFILE.length - 1][0];
+const HEAD_SIZE = 0.42;
 
 const PIP_RADIUS = 0.095;
 const PIP_GAP = 0.24;
@@ -117,6 +147,22 @@ function shade(color: Rgb, normal: Vec3): string {
   return `rgb(${channels.join(' ')})`;
 }
 
+const scaled = (color: Rgb, level: number) =>
+  `rgb(${color.map((c) => Math.round(Math.min(255, c * level))).join(' ')})`;
+
+const depthOf = (x: number, y: number) => cosA * x + sinA * y;
+// 카메라에서 먼 칸부터 그린다.
+const TILES_BACK_TO_FRONT = [...TILES].sort(
+  (a, b) => depthOf(...a.center) - depthOf(...b.center),
+);
+
+function pieceRadius(z: number): { radius: number; slope: number } {
+  const next = Math.max(1, PIECE_PROFILE.findIndex(([height]) => height >= z));
+  const [z0, r0] = PIECE_PROFILE[next - 1];
+  const [z1, r1] = PIECE_PROFILE[next];
+  return { radius: r0 + ((r1 - r0) * (z - z0)) / (z1 - z0), slope: (r1 - r0) / (z1 - z0) };
+}
+
 function convexHull(points: Point[]): Point[] {
   const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const half = (list: Point[]) => {
@@ -151,15 +197,21 @@ export class Scene {
     this.unit = this.canvas.width / VIEW_WIDTH;
   }
 
-  draw(dice: DieView[]): void {
+  draw(dice: DieView[], pieces: PieceView[]): void {
     const { context: c, canvas } = this;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, canvas.width, canvas.height);
     this.drawBoard();
     dice.forEach((die) => this.drawShadow(die.pose));
-    // 카메라에서 먼 주사위부터 그린다.
-    const depth = ({ pose }: DieView) => cosA * pose.position[0] + sinA * pose.position[1];
-    [...dice].sort((a, b) => depth(a) - depth(b)).forEach((die) => this.drawDie(die));
+    pieces.forEach((piece) => this.drawPieceShadow(piece));
+    // 카메라에서 먼 것부터 그린다.
+    const items = [
+      ...dice.map((die) => ({ at: die.pose.position, draw: () => this.drawDie(die) })),
+      ...pieces.map((piece) => ({ at: piece.position, draw: () => this.drawPiece(piece) })),
+    ];
+    items
+      .sort((a, b) => depthOf(a.at[0], a.at[1]) - depthOf(b.at[0], b.at[1]))
+      .forEach((item) => item.draw());
   }
 
   /** 화면 좌표(주사위 한 변 = 1)로 그리도록 맞춘다. */
@@ -176,21 +228,20 @@ export class Scene {
   }
 
   private traceSlab(z: number, inset = 0): void {
-    const { width, depth } = BOARD;
     this.usePlane([0, 0, z], [1, 0, 0], [0, 1, 0]);
     this.context.beginPath();
     this.context.roundRect(
-      inset - width / 2,
-      inset - depth / 2,
-      width - inset * 2,
-      depth - inset * 2,
+      inset - BOARD_SIZE / 2,
+      inset - BOARD_SIZE / 2,
+      BOARD_SIZE - inset * 2,
+      BOARD_SIZE - inset * 2,
       BOARD_RADIUS - inset,
     );
   }
 
   private drawBoard(): void {
     const { context: c, unit } = this;
-    const { width, depth } = BOARD;
+    const half = BOARD_SIZE / 2;
     c.save();
     this.traceSlab(-BOARD_THICKNESS);
     c.fillStyle = '#7d838c';
@@ -209,10 +260,112 @@ export class Scene {
     c.fillStyle = '#d5d8dc';
     c.fill();
     this.traceSlab(0, 0.05);
-    const surface = c.createLinearGradient(-width / 2, -depth / 2, width / 2, depth / 2);
+    const surface = c.createLinearGradient(-half, -half, half, half);
     surface.addColorStop(0, '#c3c7cc');
     surface.addColorStop(1, '#b1b6bd');
     c.fillStyle = surface;
+    c.fill();
+    TILES_BACK_TO_FRONT.forEach((tile) => this.drawTile(tile));
+    this.drawStartLabel();
+  }
+
+  /** 옆면이 보이는 납작한 블럭 */
+  private drawTile({ kind, center: [x, y], size: [width, depth] }: Tile): void {
+    const { context: c } = this;
+    const color = TILE_COLORS[kind];
+    const [w, d] = [width / 2 - TILE_GAP, depth / 2 - TILE_GAP];
+    const at = (dx: number, dy: number, z: number) => project([x + dx * w, y + dy * d, z]);
+    const h = TILE_HEIGHT;
+    this.useScreen();
+    c.fillStyle = scaled(color, 0.72);
+    this.trace([at(-1, -1, 0), at(1, -1, 0), at(1, -1, h), at(-1, -1, h)]);
+    c.fill();
+    c.fillStyle = scaled(color, 0.55);
+    this.trace([at(1, -1, 0), at(1, 1, 0), at(1, 1, h), at(1, -1, h)]);
+    c.fill();
+    c.fillStyle = scaled(color, 1);
+    c.strokeStyle = scaled(color, 1.25);
+    c.lineWidth = 0.025;
+    c.lineJoin = 'round';
+    this.trace([at(-1, -1, h), at(1, -1, h), at(1, 1, h), at(-1, 1, h)]);
+    c.fill();
+    c.stroke();
+  }
+
+  private drawStartLabel(): void {
+    const { context: c } = this;
+    const { center: [x, y], size } = TILES[0];
+    // 글자는 아래쪽이 +이므로 y축을 뒤집은 평면에 쓴다.
+    this.usePlane([x, y - size[1] * 0.33, TILE_HEIGHT], [1, 0, 0], [0, -1, 0]);
+    // 1보다 작은 글꼴 크기는 브라우저마다 다르게 처리해서, 크게 쓰고 줄인다.
+    c.scale(0.01, 0.01);
+    c.font = '800 29px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#5b3a00';
+    // 일부 글꼴은 <-를 화살표 한 글자로 합치므로, 폭 없는 문자를 넣어 그대로 보이게 한다.
+    c.fillText('start <\u200c-', 0, 0, 100);
+  }
+
+  private drawPieceShadow({ position: [x, y, z], scale }: PieceView): void {
+    const { context: c } = this;
+    // 빛의 반대쪽으로 길게 늘인 타원
+    const [dx, dy] = [-LIGHT[0] / LIGHT[2], -LIGHT[1] / LIGHT[2]];
+    const reach = 0.45 * scale;
+    this.usePlane([x + dx * (z + reach), y + dy * (z + reach), TILE_HEIGHT], [1, 0, 0], [0, 1, 0]);
+    c.rotate(Math.atan2(dy, dx));
+    c.scale(0.5 * scale, 0.27 * scale);
+    const fade = c.createRadialGradient(0, 0, 0.3, 0, 0, 1);
+    fade.addColorStop(0, `rgb(31 41 55 / ${(0.4 / (1 + z)).toFixed(3)})`);
+    fade.addColorStop(1, 'rgb(31 41 55 / 0)');
+    c.fillStyle = fade;
+    c.beginPath();
+    c.arc(0, 0, 1, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  /** 체스 말 받침을 얇은 원판으로 쌓고 그 위에 동물 얼굴을 정면으로 올린다. */
+  private drawPiece({ position: [x, y, z], scale, color, animal, active }: PieceView): void {
+    const { context: c, unit } = this;
+    const [baseX, baseY] = project([x, y, z + TILE_HEIGHT]);
+    const useBase = () => {
+      this.useScreen();
+      c.translate(baseX, baseY);
+      c.scale(scale, scale);
+    };
+    const layers = Math.ceil(PIECE_HEIGHT * cosE * scale * unit);
+    for (let i = 0; i <= layers; i++) {
+      const height = (PIECE_HEIGHT * i) / layers;
+      const { radius, slope } = pieceRadius(height);
+      // 위를 향한 면일수록 밝다.
+      const level = 0.9 - 0.25 * (slope / Math.hypot(1, slope));
+      useBase();
+      c.translate(0, -height * cosE);
+      c.scale(radius, radius * sinE);
+      const surface = c.createLinearGradient(-1, 0, 1, 0);
+      surface.addColorStop(0, scaled(color, level * 0.85));
+      surface.addColorStop(0.3, scaled(color, level * 1.3));
+      surface.addColorStop(1, scaled(color, level * 0.5));
+      c.fillStyle = surface;
+      c.beginPath();
+      c.arc(0, 0, 1, 0, Math.PI * 2);
+      c.fill();
+    }
+    useBase();
+    c.translate(0, -PIECE_HEIGHT * cosE - HEAD_SIZE * 0.6);
+    c.scale(HEAD_SIZE, HEAD_SIZE);
+    drawHead(c, animal);
+    if (!active) return;
+    c.beginPath();
+    c.moveTo(-0.3, -1.9);
+    c.lineTo(0.3, -1.9);
+    c.lineTo(0, -1.5);
+    c.closePath();
+    c.fillStyle = scaled(color, 1);
+    c.strokeStyle = '#fff';
+    c.lineWidth = 0.12;
+    c.lineJoin = 'round';
+    c.stroke();
     c.fill();
   }
 

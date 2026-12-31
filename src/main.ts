@@ -1,13 +1,17 @@
+import { standAt, TILES } from './board';
 import { pickColors } from './color';
 import { rollDie } from './dice';
 import { downloadExcel } from './excel';
-import { addRecord, COLUMNS, MAX_DICE, toRow, type RollRecord } from './history';
-import { createRoll, LANE_GAP, restingRotation, type RollPath } from './motion';
-import { Scene, type DieView } from './scene';
+import { advanceTile, createPlayers, MAX_PLAYERS, type Player } from './game';
+import { addRecord, COLUMNS, MAX_DICE, summarize, toRow, type RollRecord } from './history';
+import { createRoll, LANE_GAP, restingRotation, type RollPath, type Vec3 } from './motion';
+import { Scene, type DieView, type PieceView } from './scene';
 import './style.css';
+import { drawHead } from './zodiac';
 
-/** 반복할 때 주사위가 멈춘 뒤 다음에 돌리기까지 쉬는 시간 */
-const REPEAT_PAUSE_MS = 600;
+/** 말이 한 칸을 뛰는 시간과 높이 */
+const STEP_MS = 200;
+const STEP_HEIGHT = 0.35;
 const DROP_MS = 280;
 const DROP_HEIGHT = 2;
 
@@ -19,12 +23,28 @@ interface Die extends DieView {
   roll?: { path: RollPath; value: number };
 }
 
+interface Piece extends Player {
+  /** 화면에 그려지는 위치와 크기. 서 있는 자리로 부드럽게 옮겨 간다. */
+  position: Vec3;
+  scale: number;
+}
+
+interface Move {
+  piece: Piece;
+  from: Vec3;
+  steps: number;
+  startedAt: number;
+}
+
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = byId<HTMLCanvasElement>('dice');
 const addButton = byId<HTMLButtonElement>('add');
 const removeButton = byId<HTMLButtonElement>('remove');
 const rollButton = byId<HTMLButtonElement>('roll');
-const repeatButton = byId<HTMLButtonElement>('repeat');
+const resetButton = byId<HTMLButtonElement>('reset');
+const playerCounts = byId('player-counts');
+const playerList = byId('players');
+const status = byId('status');
 const exportButton = byId<HTMLButtonElement>('export');
 const exportError = byId('export-error');
 const historyHead = byId<HTMLTableRowElement>('history-head');
@@ -32,8 +52,9 @@ const historyBody = byId<HTMLTableSectionElement>('history-body');
 
 let attempt = 0;
 let records: RollRecord[] = [];
-let repeating = false;
-let timer: number | undefined;
+let pieces: Piece[] = [];
+let turn = 0;
+let move: Move | undefined;
 let rollStartedAt: number | undefined;
 let frame: number | undefined;
 let lastFrameAt = 0;
@@ -44,8 +65,7 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 function updateControls(): void {
   addButton.disabled = dice.length >= MAX_DICE;
   removeButton.disabled = dice.length <= 1;
-  rollButton.disabled = repeating || rollStartedAt !== undefined;
-  repeatButton.textContent = repeating ? '반복 정지' : '반복 시작';
+  rollButton.disabled = rollStartedAt !== undefined || move !== undefined;
 }
 
 function describeDice(): void {
@@ -54,16 +74,41 @@ function describeDice(): void {
   canvas.setAttribute('aria-label', rolling ? '주사위 굴리는 중' : `주사위 눈 ${values}`);
 }
 
+const nameOf = (index: number) => `${index + 1}P ${pieces[index].animal}`;
+const placeOf = (tile: number) => (tile === 0 ? 'start' : `${tile}번 칸`);
+
+/** 말마다 얼굴, 이름, 위치를 보여 주고 차례인 말을 강조한다. */
+function showPlayers(): void {
+  playerList.replaceChildren(
+    ...pieces.map((piece, index) => {
+      const item = document.createElement('li');
+      item.style.setProperty('--piece', `rgb(${piece.color.join(' ')})`);
+      if (index === turn) item.setAttribute('aria-current', 'true');
+      const face = document.createElement('canvas');
+      face.width = face.height = 132;
+      const context = face.getContext('2d')!;
+      context.setTransform(48, 0, 0, 48, 66, 74);
+      drawHead(context, piece.animal);
+      item.append(face, `${nameOf(index)} · ${placeOf(piece.tile)}`);
+      return item;
+    }),
+  );
+}
+
 /** 첫 번째 주사위가 화면 위쪽(뒤쪽) 줄에 온다. */
 const laneOf = (index: number) => ((dice.length - 1) / 2 - index) * LANE_GAP;
 
+function startingPose(): DieView['pose'] {
+  const heading = (Math.random() - 0.5) * 0.5;
+  return { position: [-1.5, 0, 0.5], rotation: restingRotation(1, heading) };
+}
+
 function addDie(): void {
   if (dice.length >= MAX_DICE) return;
-  const heading = (Math.random() - 0.5) * 0.5;
   dice.push({
     ...pickColors(),
     value: 1,
-    pose: { position: [-1.5, 0, 0.5], rotation: restingRotation(1, heading) },
+    pose: startingPose(),
     lane: 0,
     addedAt: reducedMotion.matches ? -Infinity : performance.now(),
   });
@@ -92,19 +137,19 @@ function createRow(record: RollRecord): HTMLTableRowElement {
 }
 
 function roll(): void {
-  timer = undefined;
-  if (rollStartedAt !== undefined) return;
+  if (rollStartedAt !== undefined || move) return;
   for (const die of dice) {
     const value = rollDie();
     die.roll = { path: createRoll(die.pose, value), value };
   }
   rollStartedAt = performance.now();
+  status.textContent = `${nameOf(turn)} 차례: 주사위 굴리는 중`;
   updateControls();
   describeDice();
   animate();
 }
 
-/** 모든 주사위가 멈추면 결과를 기록하고, 반복 중이면 다음 차례를 예약한다. */
+/** 모든 주사위가 멈추면 결과를 기록하고, 차례인 말을 합계만큼 움직인다. */
 function finishRoll(): void {
   rollStartedAt = undefined;
   const values: number[] = [];
@@ -119,9 +164,51 @@ function finishRoll(): void {
   records = addRecord(records, { attempt, values });
   historyBody.replaceChildren(...records.map(createRow));
   exportButton.disabled = false;
-  if (repeating) timer = window.setTimeout(roll, REPEAT_PAUSE_MS);
+  const steps = summarize(values).sum;
+  const piece = pieces[turn];
+  move = { piece, from: piece.position, steps, startedAt: performance.now() };
+  status.textContent = `${nameOf(turn)}: ${steps}칸 이동`;
   updateControls();
   describeDice();
+}
+
+function finishMove({ piece, steps }: Move): void {
+  move = undefined;
+  piece.tile = advanceTile(piece.tile, steps);
+  const arrived = `${nameOf(turn)}: ${steps}칸 이동해서 ${placeOf(piece.tile)}에 도착`;
+  turn = (turn + 1) % pieces.length;
+  status.textContent = pieces.length > 1 ? `${arrived}. 다음은 ${nameOf(turn)} 차례` : arrived;
+  showPlayers();
+  updateControls();
+}
+
+/** 말이 칸을 하나씩 뛰어 지나갈 때의 위치 */
+function hopAt({ piece, from, steps }: Move, progress: number): Vec3 {
+  const step = Math.min(steps - 1, Math.floor(progress));
+  const part = progress - step;
+  const [x0, y0] = step === 0 ? from : TILES[advanceTile(piece.tile, step)].center;
+  const [x1, y1] = TILES[advanceTile(piece.tile, step + 1)].center;
+  return [x0 + (x1 - x0) * part, y0 + (y1 - y0) * part, STEP_HEIGHT * 4 * part * (1 - part)];
+}
+
+/** 움직이지 않는 말들을 칸 안의 제자리로 옮긴다. 아직 옮기는 중이면 true */
+function settlePieces(glide: number): boolean {
+  let moving = false;
+  const standing = pieces.filter((piece) => piece !== move?.piece);
+  for (const piece of standing) {
+    const mates = standing.filter((other) => other.tile === piece.tile);
+    const { at, scale } = standAt(piece.tile, mates.indexOf(piece), mates.length);
+    const [x, y] = piece.position;
+    if (Math.hypot(at[0] - x, at[1] - y) + Math.abs(scale - piece.scale) < 0.004) {
+      piece.position = [...at, 0];
+      piece.scale = scale;
+    } else {
+      piece.position = [x + (at[0] - x) * glide, y + (at[1] - y) * glide, 0];
+      piece.scale += (scale - piece.scale) * glide;
+      moving = true;
+    }
+  }
+  return moving;
 }
 
 function animate(): void {
@@ -148,6 +235,19 @@ function tick(): void {
     else finishRoll();
   }
 
+  if (move) {
+    const progress = reducedMotion.matches ? Infinity : (now - move.startedAt) / STEP_MS;
+    if (progress < move.steps) {
+      move.piece.position = hopAt(move, Math.max(0, progress));
+      move.piece.scale += (1 - move.piece.scale) * glide;
+    } else {
+      move.piece.position = hopAt(move, move.steps);
+      finishMove(move);
+    }
+    moving = true;
+  }
+  if (settlePieces(glide)) moving = true;
+
   const views = dice.map((die, index): DieView => {
     const target = laneOf(index);
     die.lane += (target - die.lane) * glide;
@@ -164,17 +264,51 @@ function tick(): void {
       },
     };
   });
-  scene.draw(views);
+  const pieceViews = pieces.map((piece, index): PieceView => ({
+    ...piece,
+    active: pieces.length > 1 && index === turn,
+  }));
+  scene.draw(views, pieceViews);
   frame = undefined;
   if (moving) frame = requestAnimationFrame(tick);
 }
 
-function toggleRepeat(): void {
-  repeating = !repeating;
-  window.clearTimeout(timer);
-  timer = undefined;
-  if (repeating) roll();
+/** 기록, 주사위, 말 위치, 차례를 처음으로 되돌린다. 말의 동물과 색, 주사위 수는 그대로 둔다. */
+function reset(): void {
+  attempt = 0;
+  records = [];
+  historyBody.replaceChildren();
+  exportButton.disabled = true;
+  exportError.hidden = true;
+  rollStartedAt = undefined;
+  move = undefined;
+  for (const die of dice) {
+    die.roll = undefined;
+    die.value = 1;
+    die.pose = startingPose();
+  }
+  turn = 0;
+  pieces.forEach((piece, index) => {
+    piece.tile = 0;
+    const { at, scale } = standAt(0, index, pieces.length);
+    piece.position = [...at, 0];
+    piece.scale = scale;
+  });
+  status.textContent = `${nameOf(turn)} 차례`;
+  showPlayers();
   updateControls();
+  describeDice();
+  animate();
+}
+
+/** 새로 뽑은 말로 처음부터 시작한다. */
+function startGame(count: number): void {
+  pieces = createPlayers(count).map((player) => ({ ...player, position: [0, 0, 0], scale: 1 }));
+  [...playerCounts.children].forEach((button, index) => {
+    button.classList.toggle('secondary', index + 1 !== count);
+    button.setAttribute('aria-pressed', String(index + 1 === count));
+  });
+  reset();
 }
 
 async function exportHistory(): Promise<void> {
@@ -195,10 +329,19 @@ historyHead.append(
     return th;
   }),
 );
+playerCounts.append(
+  ...Array.from({ length: MAX_PLAYERS }, (_, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = `${index + 1}인`;
+    button.addEventListener('click', () => startGame(index + 1));
+    return button;
+  }),
+);
 addButton.addEventListener('click', addDie);
 removeButton.addEventListener('click', removeDie);
 rollButton.addEventListener('click', roll);
-repeatButton.addEventListener('click', toggleRepeat);
+resetButton.addEventListener('click', reset);
 exportButton.addEventListener('click', exportHistory);
 new ResizeObserver(() => {
   scene.resize();
@@ -206,3 +349,4 @@ new ResizeObserver(() => {
 }).observe(canvas);
 scene.resize();
 addDie();
+startGame(1);

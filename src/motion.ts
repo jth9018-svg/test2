@@ -20,8 +20,7 @@ export interface RollPath {
 export const EDGE_RADIUS = 0.14;
 /** 둥근 부분을 뺀 안쪽 정육면체의 반 변 길이 */
 export const CORE = 0.5 - EDGE_RADIUS;
-/** 판의 크기와 주사위 줄 간격 */
-export const BOARD = { width: 5.4, depth: 4.8 };
+/** 주사위 줄 간격 */
 export const LANE_GAP = 1.5;
 
 /** 각 눈이 그려진 면의 바깥 방향. 마주 보는 면의 합은 7이다. */
