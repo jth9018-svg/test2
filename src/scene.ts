@@ -1,7 +1,7 @@
-// 회색 판과 주사위를 비스듬히 내려다본 2.5D(평행 투영) 화면으로 그린다.
+// 회색 판과 둘레의 칸, 주사위, 말을 비스듬히 내려다본 2.5D(평행 투영) 화면으로 그린다.
+import { TILES, TRACK_SIZE, type Tile, type TileKind } from './board';
 import type { Rgb } from './color';
 import {
-  BOARD,
   CORE,
   EDGE_RADIUS,
   FACE_NORMALS,
@@ -10,6 +10,7 @@ import {
   type Quat,
   type Vec3,
 } from './motion';
+import { SPRITE } from './zodiac';
 
 export interface DieView {
   pose: Pose;
@@ -17,10 +18,21 @@ export interface DieView {
   pip: Rgb;
 }
 
+export interface PieceView {
+  /** 말이 디딘 자리. z는 칸 윗면에서 떠 있는 높이다. */
+  position: Vec3;
+  scale: number;
+  color: Rgb;
+  /** sculptPiece로 만든 말 그림 */
+  sprite: HTMLCanvasElement;
+  /** 이번에 움직일 차례인 말 위에 화살표를 띄운다. */
+  active: boolean;
+}
+
 type Point = [number, number];
 
-const AZIMUTH = (-60 * Math.PI) / 180;
-const ELEVATION = (50 * Math.PI) / 180;
+const AZIMUTH = (-70 * Math.PI) / 180;
+export const ELEVATION = (50 * Math.PI) / 180;
 const [sinA, cosA] = [Math.sin(AZIMUTH), Math.cos(AZIMUTH)];
 const [sinE, cosE] = [Math.sin(ELEVATION), Math.cos(ELEVATION)];
 const TO_CAMERA: Vec3 = [cosE * cosA, cosE * sinA, sinE];
@@ -28,14 +40,29 @@ const LIGHT = normalize([-0.3, -0.55, 1.15]);
 
 const BOARD_THICKNESS = 0.28;
 const BOARD_RADIUS = 0.35;
-// 튀어 오른 주사위와 판 그림자가 잘리지 않을 여백
-const HEADROOM = 0.95;
+const BOARD_SIZE = TRACK_SIZE + 0.24;
+// 뒤쪽 칸에서 뛰는 말과 판 그림자가 잘리지 않을 여백
+const HEADROOM = 1.7;
 const FOOTROOM = 0.45;
-const VIEW_WIDTH = BOARD.width * -sinA + BOARD.depth * cosA + 0.5;
-const BOARD_HEIGHT = (BOARD.width * cosA + BOARD.depth * -sinA) * sinE;
+const VIEW_WIDTH = BOARD_SIZE * (cosA - sinA) + 0.5;
+const BOARD_HEIGHT = BOARD_SIZE * (cosA - sinA) * sinE;
 const VIEW_HEIGHT = BOARD_HEIGHT + HEADROOM + FOOTROOM;
 /** 화면 가로 / 세로 비율 */
 export const ASPECT = VIEW_WIDTH / VIEW_HEIGHT;
+
+const TILE_HEIGHT = 0.1;
+const TILE_GAP = 0.055;
+const TILE_COLORS: Record<TileKind, Rgb> = {
+  corner: [255, 212, 38],
+  south: [240, 106, 106],
+  west: [74, 152, 232],
+  north: [74, 182, 112],
+  east: [164, 118, 222],
+};
+
+/** 칸 크기에 맞춘 주사위와 말의 배율 */
+const DICE_SCALE = 1.3;
+const PIECE_SCALE = 1.25;
 
 const PIP_RADIUS = 0.095;
 const PIP_GAP = 0.24;
@@ -117,6 +144,15 @@ function shade(color: Rgb, normal: Vec3): string {
   return `rgb(${channels.join(' ')})`;
 }
 
+const scaled = (color: Rgb, level: number) =>
+  `rgb(${color.map((c) => Math.round(Math.min(255, c * level))).join(' ')})`;
+
+const depthOf = (x: number, y: number) => cosA * x + sinA * y;
+// 카메라에서 먼 칸부터 그린다.
+const TILES_BACK_TO_FRONT = [...TILES].sort(
+  (a, b) => depthOf(...a.center) - depthOf(...b.center),
+);
+
 function convexHull(points: Point[]): Point[] {
   const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const half = (list: Point[]) => {
@@ -137,6 +173,8 @@ function convexHull(points: Point[]): Point[] {
 export class Scene {
   private readonly context: CanvasRenderingContext2D;
   private unit = 1;
+  /** 판 중심을 기준으로 그리는 것을 키우는 배율 */
+  private zoom = 1;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.context = canvas.getContext('2d')!;
@@ -151,21 +189,36 @@ export class Scene {
     this.unit = this.canvas.width / VIEW_WIDTH;
   }
 
-  draw(dice: DieView[]): void {
+  draw(dice: DieView[], pieces: PieceView[]): void {
     const { context: c, canvas } = this;
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, canvas.width, canvas.height);
     this.drawBoard();
-    dice.forEach((die) => this.drawShadow(die.pose));
-    // 카메라에서 먼 주사위부터 그린다.
-    const depth = ({ pose }: DieView) => cosA * pose.position[0] + sinA * pose.position[1];
-    [...dice].sort((a, b) => depth(a) - depth(b)).forEach((die) => this.drawDie(die));
+    this.zoomed(DICE_SCALE, () => dice.forEach((die) => this.drawShadow(die.pose)));
+    pieces.forEach((piece) => this.drawPieceShadow(piece));
+    // 카메라에서 먼 것부터 그린다.
+    const items = [
+      ...dice.map((die) => ({
+        at: die.pose.position.map((n) => n * DICE_SCALE),
+        draw: () => this.zoomed(DICE_SCALE, () => this.drawDie(die)),
+      })),
+      ...pieces.map((piece) => ({ at: piece.position, draw: () => this.drawPiece(piece) })),
+    ];
+    items
+      .sort((a, b) => depthOf(a.at[0], a.at[1]) - depthOf(b.at[0], b.at[1]))
+      .forEach((item) => item.draw());
+  }
+
+  private zoomed(zoom: number, draw: () => void): void {
+    this.zoom = zoom;
+    draw();
+    this.zoom = 1;
   }
 
   /** 화면 좌표(주사위 한 변 = 1)로 그리도록 맞춘다. */
   private useScreen(): void {
-    const { unit } = this;
-    const originY = (HEADROOM + BOARD_HEIGHT / 2) * unit;
+    const originY = (HEADROOM + BOARD_HEIGHT / 2) * this.unit;
+    const unit = this.unit * this.zoom;
     this.context.setTransform(unit, 0, 0, unit, this.canvas.width / 2, originY);
   }
 
@@ -176,21 +229,20 @@ export class Scene {
   }
 
   private traceSlab(z: number, inset = 0): void {
-    const { width, depth } = BOARD;
     this.usePlane([0, 0, z], [1, 0, 0], [0, 1, 0]);
     this.context.beginPath();
     this.context.roundRect(
-      inset - width / 2,
-      inset - depth / 2,
-      width - inset * 2,
-      depth - inset * 2,
+      inset - BOARD_SIZE / 2,
+      inset - BOARD_SIZE / 2,
+      BOARD_SIZE - inset * 2,
+      BOARD_SIZE - inset * 2,
       BOARD_RADIUS - inset,
     );
   }
 
   private drawBoard(): void {
     const { context: c, unit } = this;
-    const { width, depth } = BOARD;
+    const half = BOARD_SIZE / 2;
     c.save();
     this.traceSlab(-BOARD_THICKNESS);
     c.fillStyle = '#7d838c';
@@ -209,15 +261,95 @@ export class Scene {
     c.fillStyle = '#d5d8dc';
     c.fill();
     this.traceSlab(0, 0.05);
-    const surface = c.createLinearGradient(-width / 2, -depth / 2, width / 2, depth / 2);
+    const surface = c.createLinearGradient(-half, -half, half, half);
     surface.addColorStop(0, '#c3c7cc');
     surface.addColorStop(1, '#b1b6bd');
     c.fillStyle = surface;
     c.fill();
+    TILES_BACK_TO_FRONT.forEach((tile) => this.drawTile(tile));
+    this.drawStartLabel();
+  }
+
+  /** 옆면이 보이는 납작한 블럭 */
+  private drawTile({ kind, center: [x, y], size: [width, depth] }: Tile): void {
+    const { context: c } = this;
+    const color = TILE_COLORS[kind];
+    const [w, d] = [width / 2 - TILE_GAP, depth / 2 - TILE_GAP];
+    const at = (dx: number, dy: number, z: number) => project([x + dx * w, y + dy * d, z]);
+    const h = TILE_HEIGHT;
+    this.useScreen();
+    c.fillStyle = scaled(color, 0.72);
+    this.trace([at(-1, -1, 0), at(1, -1, 0), at(1, -1, h), at(-1, -1, h)]);
+    c.fill();
+    c.fillStyle = scaled(color, 0.55);
+    this.trace([at(1, -1, 0), at(1, 1, 0), at(1, 1, h), at(1, -1, h)]);
+    c.fill();
+    c.fillStyle = scaled(color, 1);
+    c.strokeStyle = scaled(color, 1.25);
+    c.lineWidth = 0.025;
+    c.lineJoin = 'round';
+    this.trace([at(-1, -1, h), at(1, -1, h), at(1, 1, h), at(-1, 1, h)]);
+    c.fill();
+    c.stroke();
+  }
+
+  private drawStartLabel(): void {
+    const { context: c } = this;
+    const { center: [x, y], size } = TILES[0];
+    // 글자는 아래쪽이 +이므로 y축을 뒤집은 평면에 쓴다.
+    this.usePlane([x, y - size[1] * 0.37, TILE_HEIGHT], [1, 0, 0], [0, -1, 0]);
+    // 1보다 작은 글꼴 크기는 브라우저마다 다르게 처리해서, 크게 쓰고 줄인다.
+    c.scale(0.01, 0.01);
+    c.font = '800 35px system-ui, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#5b3a00';
+    // 일부 글꼴은 <-를 화살표 한 글자로 합치므로, 폭 없는 문자를 넣어 그대로 보이게 한다.
+    c.fillText('start <\u200c-', 0, 0, 122);
+  }
+
+  private drawPieceShadow({ position: [x, y, z], scale }: PieceView): void {
+    const { context: c } = this;
+    // 빛의 반대쪽으로 길게 늘인 타원
+    const [dx, dy] = [-LIGHT[0] / LIGHT[2], -LIGHT[1] / LIGHT[2]];
+    const reach = 0.5 * scale;
+    this.usePlane([x + dx * (z + reach), y + dy * (z + reach), TILE_HEIGHT], [1, 0, 0], [0, 1, 0]);
+    c.rotate(Math.atan2(dy, dx));
+    c.scale(0.62 * scale, 0.34 * scale);
+    const fade = c.createRadialGradient(0, 0, 0.3, 0, 0, 1);
+    fade.addColorStop(0, `rgb(31 41 55 / ${(0.4 / (1 + z)).toFixed(3)})`);
+    fade.addColorStop(1, 'rgb(31 41 55 / 0)');
+    c.fillStyle = fade;
+    c.beginPath();
+    c.arc(0, 0, 1, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  private drawPiece({ position: [x, y, z], scale, color, sprite, active }: PieceView): void {
+    const { context: c } = this;
+    this.useScreen();
+    c.translate(...project([x, y, z + TILE_HEIGHT]));
+    c.scale(scale * PIECE_SCALE, scale * PIECE_SCALE);
+    const { halfWidth, top, bottom } = SPRITE;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(sprite, -halfWidth, -top, halfWidth * 2, top - bottom);
+    if (!active) return;
+    c.beginPath();
+    c.moveTo(-0.13, -1.68);
+    c.lineTo(0.13, -1.68);
+    c.lineTo(0, -1.51);
+    c.closePath();
+    c.fillStyle = scaled(color, 1);
+    c.strokeStyle = '#fff';
+    c.lineWidth = 0.05;
+    c.lineJoin = 'round';
+    c.stroke();
+    c.fill();
   }
 
   private drawShadow({ position, rotation }: Pose): void {
-    const { context: c, unit, canvas } = this;
+    const { context: c, canvas } = this;
+    const unit = this.unit * this.zoom;
     const outline = CUBE.map(({ corners }) => {
       const p = rotate(rotation, corners[0]);
       const z = p[2] + position[2];
@@ -231,9 +363,6 @@ export class Scene {
     // Safari는 canvas blur 필터를 지원하지 않아, 도형은 화면 밖에 두고 그림자만 보이게 한다.
     const away = canvas.width * 2;
     c.save();
-    // 그림자는 판 위에만 드리운다.
-    this.traceSlab(0);
-    c.clip();
     this.useScreen();
     c.shadowColor = `rgb(31 41 55 / ${(0.42 / (1 + lift)).toFixed(3)})`;
     c.shadowBlur = unit * (0.1 + lift * 0.25);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { INNER_SIZE } from './board';
 import {
-  BOARD,
   createRoll,
   FACE_NORMALS,
   LANE_GAP,
@@ -49,7 +49,7 @@ describe('createRoll', () => {
           expect(Math.hypot(...a.map((n, k) => n - b[k]))).toBeLessThan(0.25);
         }
         expect(next.position[2]).toBeGreaterThanOrEqual(restHeight(next.rotation) - 1e-9);
-        expect(Math.abs(next.position[0])).toBeLessThan(BOARD.width / 2 - 0.5);
+        expect(Math.abs(next.position[0])).toBeLessThan(INNER_SIZE / 2 - 0.5);
         // 옆 줄 주사위와 겹치지 않을 만큼만 휘어진다.
         expect(Math.abs(next.position[1])).toBeLessThan((LANE_GAP - 1) / 2);
         previous = next;

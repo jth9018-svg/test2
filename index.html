@@ -8,18 +8,23 @@
   </head>
   <body>
     <header>
-      <h1>주사위 돌리기</h1>
+      <div class="title">
+        <h1>주사위 돌리기</h1>
+        <div id="player-counts" class="controls" role="group" aria-label="인원 선택"></div>
+      </div>
       <div class="controls">
         <button id="add" type="button">주사위 추가</button>
         <button id="remove" class="secondary" type="button">주사위 제거</button>
       </div>
     </header>
     <main>
+      <ul id="players" class="players"></ul>
       <canvas id="dice" class="dice" role="img"></canvas>
       <div class="controls">
         <button id="roll" type="button">주사위 돌리기</button>
-        <button id="repeat" class="secondary" type="button">반복 시작</button>
+        <button id="reset" class="secondary" type="button">초기화</button>
       </div>
+      <p id="status" class="status" role="status"></p>
       <section>
         <div class="section-head">
           <h2>최근 기록 (최대 10개)</h2>
