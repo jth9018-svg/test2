@@ -10,7 +10,7 @@ import {
   type Quat,
   type Vec3,
 } from './motion';
-import { drawHead, type Animal } from './zodiac';
+import { SPRITE } from './zodiac';
 
 export interface DieView {
   pose: Pose;
@@ -23,7 +23,8 @@ export interface PieceView {
   position: Vec3;
   scale: number;
   color: Rgb;
-  animal: Animal;
+  /** sculptPiece로 만든 말 그림 */
+  sprite: HTMLCanvasElement;
   /** 이번에 움직일 차례인 말 위에 화살표를 띄운다. */
   active: boolean;
 }
@@ -31,7 +32,7 @@ export interface PieceView {
 type Point = [number, number];
 
 const AZIMUTH = (-70 * Math.PI) / 180;
-const ELEVATION = (50 * Math.PI) / 180;
+export const ELEVATION = (50 * Math.PI) / 180;
 const [sinA, cosA] = [Math.sin(AZIMUTH), Math.cos(AZIMUTH)];
 const [sinE, cosE] = [Math.sin(ELEVATION), Math.cos(ELEVATION)];
 const TO_CAMERA: Vec3 = [cosE * cosA, cosE * sinA, sinE];
@@ -41,7 +42,7 @@ const BOARD_THICKNESS = 0.28;
 const BOARD_RADIUS = 0.35;
 const BOARD_SIZE = TRACK_SIZE + 0.24;
 // 뒤쪽 칸에서 뛰는 말과 판 그림자가 잘리지 않을 여백
-const HEADROOM = 1.4;
+const HEADROOM = 1.7;
 const FOOTROOM = 0.45;
 const VIEW_WIDTH = BOARD_SIZE * (cosA - sinA) + 0.5;
 const BOARD_HEIGHT = BOARD_SIZE * (cosA - sinA) * sinE;
@@ -59,13 +60,9 @@ const TILE_COLORS: Record<TileKind, Rgb> = {
   east: [164, 118, 222],
 };
 
-/** 체스 말 받침의 옆모습: [높이, 반지름] */
-const PIECE_PROFILE: Point[] = [
-  [0, 0.29], [0.09, 0.3], [0.13, 0.25], [0.18, 0.25], [0.25, 0.18], [0.45, 0.125],
-  [0.7, 0.11], [0.74, 0.21], [0.81, 0.21], [0.86, 0.13], [0.95, 0.15],
-];
-const PIECE_HEIGHT = PIECE_PROFILE[PIECE_PROFILE.length - 1][0];
-const HEAD_SIZE = 0.42;
+/** 칸 크기에 맞춘 주사위와 말의 배율 */
+const DICE_SCALE = 1.3;
+const PIECE_SCALE = 1.25;
 
 const PIP_RADIUS = 0.095;
 const PIP_GAP = 0.24;
@@ -156,13 +153,6 @@ const TILES_BACK_TO_FRONT = [...TILES].sort(
   (a, b) => depthOf(...a.center) - depthOf(...b.center),
 );
 
-function pieceRadius(z: number): { radius: number; slope: number } {
-  const next = Math.max(1, PIECE_PROFILE.findIndex(([height]) => height >= z));
-  const [z0, r0] = PIECE_PROFILE[next - 1];
-  const [z1, r1] = PIECE_PROFILE[next];
-  return { radius: r0 + ((r1 - r0) * (z - z0)) / (z1 - z0), slope: (r1 - r0) / (z1 - z0) };
-}
-
 function convexHull(points: Point[]): Point[] {
   const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const half = (list: Point[]) => {
@@ -183,6 +173,8 @@ function convexHull(points: Point[]): Point[] {
 export class Scene {
   private readonly context: CanvasRenderingContext2D;
   private unit = 1;
+  /** 판 중심을 기준으로 그리는 것을 키우는 배율 */
+  private zoom = 1;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.context = canvas.getContext('2d')!;
@@ -202,11 +194,14 @@ export class Scene {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, canvas.width, canvas.height);
     this.drawBoard();
-    dice.forEach((die) => this.drawShadow(die.pose));
+    this.zoomed(DICE_SCALE, () => dice.forEach((die) => this.drawShadow(die.pose)));
     pieces.forEach((piece) => this.drawPieceShadow(piece));
     // 카메라에서 먼 것부터 그린다.
     const items = [
-      ...dice.map((die) => ({ at: die.pose.position, draw: () => this.drawDie(die) })),
+      ...dice.map((die) => ({
+        at: die.pose.position.map((n) => n * DICE_SCALE),
+        draw: () => this.zoomed(DICE_SCALE, () => this.drawDie(die)),
+      })),
       ...pieces.map((piece) => ({ at: piece.position, draw: () => this.drawPiece(piece) })),
     ];
     items
@@ -214,10 +209,16 @@ export class Scene {
       .forEach((item) => item.draw());
   }
 
+  private zoomed(zoom: number, draw: () => void): void {
+    this.zoom = zoom;
+    draw();
+    this.zoom = 1;
+  }
+
   /** 화면 좌표(주사위 한 변 = 1)로 그리도록 맞춘다. */
   private useScreen(): void {
-    const { unit } = this;
-    const originY = (HEADROOM + BOARD_HEIGHT / 2) * unit;
+    const originY = (HEADROOM + BOARD_HEIGHT / 2) * this.unit;
+    const unit = this.unit * this.zoom;
     this.context.setTransform(unit, 0, 0, unit, this.canvas.width / 2, originY);
   }
 
@@ -296,25 +297,25 @@ export class Scene {
     const { context: c } = this;
     const { center: [x, y], size } = TILES[0];
     // 글자는 아래쪽이 +이므로 y축을 뒤집은 평면에 쓴다.
-    this.usePlane([x, y - size[1] * 0.33, TILE_HEIGHT], [1, 0, 0], [0, -1, 0]);
+    this.usePlane([x, y - size[1] * 0.37, TILE_HEIGHT], [1, 0, 0], [0, -1, 0]);
     // 1보다 작은 글꼴 크기는 브라우저마다 다르게 처리해서, 크게 쓰고 줄인다.
     c.scale(0.01, 0.01);
-    c.font = '800 29px system-ui, sans-serif';
+    c.font = '800 35px system-ui, sans-serif';
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillStyle = '#5b3a00';
     // 일부 글꼴은 <-를 화살표 한 글자로 합치므로, 폭 없는 문자를 넣어 그대로 보이게 한다.
-    c.fillText('start <\u200c-', 0, 0, 100);
+    c.fillText('start <\u200c-', 0, 0, 122);
   }
 
   private drawPieceShadow({ position: [x, y, z], scale }: PieceView): void {
     const { context: c } = this;
     // 빛의 반대쪽으로 길게 늘인 타원
     const [dx, dy] = [-LIGHT[0] / LIGHT[2], -LIGHT[1] / LIGHT[2]];
-    const reach = 0.45 * scale;
+    const reach = 0.5 * scale;
     this.usePlane([x + dx * (z + reach), y + dy * (z + reach), TILE_HEIGHT], [1, 0, 0], [0, 1, 0]);
     c.rotate(Math.atan2(dy, dx));
-    c.scale(0.5 * scale, 0.27 * scale);
+    c.scale(0.62 * scale, 0.34 * scale);
     const fade = c.createRadialGradient(0, 0, 0.3, 0, 0, 1);
     fade.addColorStop(0, `rgb(31 41 55 / ${(0.4 / (1 + z)).toFixed(3)})`);
     fade.addColorStop(1, 'rgb(31 41 55 / 0)');
@@ -324,53 +325,31 @@ export class Scene {
     c.fill();
   }
 
-  /** 체스 말 받침을 얇은 원판으로 쌓고 그 위에 동물 얼굴을 정면으로 올린다. */
-  private drawPiece({ position: [x, y, z], scale, color, animal, active }: PieceView): void {
-    const { context: c, unit } = this;
-    const [baseX, baseY] = project([x, y, z + TILE_HEIGHT]);
-    const useBase = () => {
-      this.useScreen();
-      c.translate(baseX, baseY);
-      c.scale(scale, scale);
-    };
-    const layers = Math.ceil(PIECE_HEIGHT * cosE * scale * unit);
-    for (let i = 0; i <= layers; i++) {
-      const height = (PIECE_HEIGHT * i) / layers;
-      const { radius, slope } = pieceRadius(height);
-      // 위를 향한 면일수록 밝다.
-      const level = 0.9 - 0.25 * (slope / Math.hypot(1, slope));
-      useBase();
-      c.translate(0, -height * cosE);
-      c.scale(radius, radius * sinE);
-      const surface = c.createLinearGradient(-1, 0, 1, 0);
-      surface.addColorStop(0, scaled(color, level * 0.85));
-      surface.addColorStop(0.3, scaled(color, level * 1.3));
-      surface.addColorStop(1, scaled(color, level * 0.5));
-      c.fillStyle = surface;
-      c.beginPath();
-      c.arc(0, 0, 1, 0, Math.PI * 2);
-      c.fill();
-    }
-    useBase();
-    c.translate(0, -PIECE_HEIGHT * cosE - HEAD_SIZE * 0.6);
-    c.scale(HEAD_SIZE, HEAD_SIZE);
-    drawHead(c, animal);
+  private drawPiece({ position: [x, y, z], scale, color, sprite, active }: PieceView): void {
+    const { context: c } = this;
+    this.useScreen();
+    c.translate(...project([x, y, z + TILE_HEIGHT]));
+    c.scale(scale * PIECE_SCALE, scale * PIECE_SCALE);
+    const { halfWidth, top, bottom } = SPRITE;
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(sprite, -halfWidth, -top, halfWidth * 2, top - bottom);
     if (!active) return;
     c.beginPath();
-    c.moveTo(-0.3, -1.9);
-    c.lineTo(0.3, -1.9);
-    c.lineTo(0, -1.5);
+    c.moveTo(-0.13, -1.68);
+    c.lineTo(0.13, -1.68);
+    c.lineTo(0, -1.51);
     c.closePath();
     c.fillStyle = scaled(color, 1);
     c.strokeStyle = '#fff';
-    c.lineWidth = 0.12;
+    c.lineWidth = 0.05;
     c.lineJoin = 'round';
     c.stroke();
     c.fill();
   }
 
   private drawShadow({ position, rotation }: Pose): void {
-    const { context: c, unit, canvas } = this;
+    const { context: c, canvas } = this;
+    const unit = this.unit * this.zoom;
     const outline = CUBE.map(({ corners }) => {
       const p = rotate(rotation, corners[0]);
       const z = p[2] + position[2];
@@ -384,9 +363,6 @@ export class Scene {
     // Safari는 canvas blur 필터를 지원하지 않아, 도형은 화면 밖에 두고 그림자만 보이게 한다.
     const away = canvas.width * 2;
     c.save();
-    // 그림자는 판 위에만 드리운다.
-    this.traceSlab(0);
-    c.clip();
     this.useScreen();
     c.shadowColor = `rgb(31 41 55 / ${(0.42 / (1 + lift)).toFixed(3)})`;
     c.shadowBlur = unit * (0.1 + lift * 0.25);

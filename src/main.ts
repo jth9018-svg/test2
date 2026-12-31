@@ -5,9 +5,9 @@ import { downloadExcel } from './excel';
 import { advanceTile, createPlayers, MAX_PLAYERS, type Player } from './game';
 import { addRecord, COLUMNS, MAX_DICE, summarize, toRow, type RollRecord } from './history';
 import { createRoll, LANE_GAP, restingRotation, type RollPath, type Vec3 } from './motion';
-import { Scene, type DieView, type PieceView } from './scene';
+import { ELEVATION, Scene, type DieView, type PieceView } from './scene';
 import './style.css';
-import { drawHead } from './zodiac';
+import { FACE, sculptPiece, SPRITE } from './zodiac';
 
 /** 말이 한 칸을 뛰는 시간과 높이 */
 const STEP_MS = 200;
@@ -27,6 +27,7 @@ interface Piece extends Player {
   /** 화면에 그려지는 위치와 크기. 서 있는 자리로 부드럽게 옮겨 간다. */
   position: Vec3;
   scale: number;
+  sprite: HTMLCanvasElement;
 }
 
 interface Move {
@@ -86,9 +87,12 @@ function showPlayers(): void {
       if (index === turn) item.setAttribute('aria-current', 'true');
       const face = document.createElement('canvas');
       face.width = face.height = 132;
-      const context = face.getContext('2d')!;
-      context.setTransform(48, 0, 0, 48, 66, 74);
-      drawHead(context, piece.animal);
+      const { sprite } = piece;
+      const unit = sprite.width / (SPRITE.halfWidth * 2);
+      const size = FACE.radius * 2 * unit;
+      const left = (SPRITE.halfWidth - FACE.radius) * unit;
+      const top = (SPRITE.top - FACE.y - FACE.radius) * unit;
+      face.getContext('2d')!.drawImage(sprite, left, top, size, size, 0, 0, 132, 132);
       item.append(face, `${nameOf(index)} · ${placeOf(piece.tile)}`);
       return item;
     }),
@@ -303,7 +307,12 @@ function reset(): void {
 
 /** 새로 뽑은 말로 처음부터 시작한다. */
 function startGame(count: number): void {
-  pieces = createPlayers(count).map((player) => ({ ...player, position: [0, 0, 0], scale: 1 }));
+  pieces = createPlayers(count).map((player) => ({
+    ...player,
+    position: [0, 0, 0],
+    scale: 1,
+    sprite: sculptPiece(player.animal, player.color, ELEVATION),
+  }));
   [...playerCounts.children].forEach((button, index) => {
     button.classList.toggle('secondary', index + 1 !== count);
     button.setAttribute('aria-pressed', String(index + 1 === count));

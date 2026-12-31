@@ -5,9 +5,9 @@ export const BLOCKS_PER_SIDE = 11;
 const STEPS_PER_SIDE = BLOCKS_PER_SIDE + 1;
 export const TILE_COUNT = STEPS_PER_SIDE * 4;
 
-const BLOCK_WIDTH = 0.6;
+const BLOCK_WIDTH = 0.85;
 /** 블럭의 안쪽에서 바깥쪽까지의 길이. 꼭지점은 이 길이의 정사각형이다. */
-const BLOCK_DEPTH = 1.2;
+const BLOCK_DEPTH = 1.45;
 /** 안쪽 회색 판 한 변의 길이 */
 export const INNER_SIZE = BLOCK_WIDTH * BLOCKS_PER_SIDE;
 /** 칸까지 포함한 보드 한 변의 길이 */
@@ -57,10 +57,10 @@ const SLOT_SCALE: Record<number, number> = { 1: 1, 2: 0.9, 3: 0.8, 4: 0.8 };
 /** 한 칸에 말 count개가 있을 때 slot번째 말이 서는 자리와 크기 */
 export function standAt(tile: number, slot: number, count: number): { at: Flat; scale: number } {
   const { kind, center, size } = TILES[tile];
-  const spread = size.map((length) => (length > BLOCK_WIDTH ? 0.27 : 0.2));
+  const spread = size.map((length) => (length > BLOCK_WIDTH ? 0.36 : 0.27));
   const [x, y] = SLOTS[count][slot];
   // start 문구가 말에 가리지 않도록 뒤쪽에 세운다.
-  const back = tile === 0 ? 0.17 : 0;
+  const back = tile === 0 ? 0.3 : 0;
   // 앞뒤 자리는 간격 1(±0.5)로 적혀 있어 두 배로 벌린다.
   const at: Flat = [center[0] + x * spread[0], center[1] + y * 2 * spread[1] * (kind === 'corner' ? 0.8 : 1) + back];
   return { at, scale: SLOT_SCALE[count] };

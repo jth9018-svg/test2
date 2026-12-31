@@ -36,7 +36,7 @@ npm run dev
 - `src/main.ts`: 버튼 동작과 화면 갱신, 말 이동 속도(`STEP_MS`)
 - `src/board.ts`: 칸 배치와 한 칸에 여러 말이 서는 자리
 - `src/game.ts`: 말 뽑기와 이동 규칙
-- `src/zodiac.ts`: 12지신 동물 얼굴 그림
+- `src/zodiac.ts`: 12지신 말 조각(입체를 한 번 계산해 그림으로 저장)
 - `src/motion.ts`: 주사위가 튀어 오르고 굴러가 멈추는 경로 계산
 - `src/scene.ts`: 회색 판, 칸, 주사위, 말을 2.5D로 그리기 (canvas)
 - `src/dice.ts`: 주사위 값 계산

@@ -33,7 +33,7 @@ h2 {
 
 main {
   display: grid;
-  grid-template-columns: minmax(0, 860px);
+  grid-template-columns: minmax(0, 1080px);
   justify-content: center;
   gap: 20px;
   padding: 0 24px 24px;
@@ -49,12 +49,19 @@ header > .controls,
   display: block;
   width: 100%;
   /* 보통 노트북 화면에서 판과 버튼이 한눈에 들어오게 한다 */
-  max-width: max(560px, 100vh - 230px);
+  max-width: max(560px, (100vh - 270px) * 1.15);
   margin: 0 auto;
 }
 
 main > .controls,
 .status {
+  justify-self: center;
+}
+
+section {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 860px;
   justify-self: center;
 }
 
